@@ -309,6 +309,8 @@ CE grounds in **two knowledge corpora**, searched by the same research pass with
 
 Both are searched together wherever institutional knowledge loads: `ce-plan`'s research and `ce-code-review`'s learnings pass take a search-root list of `<root>/solutions/` **plus** every resolved pack — declaring packs never displaces learnings discovery. A repo's `CODING_STANDARDS.md` is a third, separate source: review grades it through its own `project-standards` pass, so a line that breaks both a standards rule and a pack rule gets one finding per source, each citing its own file. (`ce-brainstorm`'s scout reads packs and the repo but not `docs/solutions/` — implementation learnings enter at the planning stage by design; `ce-doc-review` receives packs only.)
 
+A repository can also search learnings that other projects wrote by listing them under `learnings:` in `compound.yaml` ([Learnings stores](./configuration.md#learnings-stores)). A store is searched like `docs/solutions/`, grep-first, and its findings carry `(store: <label>, <path>)`. Use a store to read what a related project learned as it stands; use a pack when the lesson should become a rule work must honor.
+
 So the compounding loop is: solve → `/ce-compound` captures it as a Learning → planning and review rediscover it in this repo — and when it proves to be a standing rule bigger than one repo, promote it into a pack (next section) so every declaring repo inherits it.
 
 ## Growing packs from learnings

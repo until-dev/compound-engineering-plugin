@@ -72,6 +72,31 @@ Execution and review ground in the same packs. `ce-work` and `ce-debug` match th
 
 Git sources cache under the CE scratch root (`/tmp/compound-engineering-<uid>/ce-packs/`); the cache is OS-evictable and refetches transparently. Packs are read in full (every file's frontmatter) rather than grep-filtered until a pack exceeds 25 files, so keep a pack to a focused set of rules. Pack ids must be kebab-case ASCII. A marketplace needs nothing from CE — it is a catalog of git URLs, and installing from one is pasting an entry. Not yet built: provider protocols, auto-update, per-pack pinning within one source, and cross-pack conflict detection.
 
+## Learnings stores
+
+A **learnings store** is a folder of learnings that another project wrote, such as a sibling repository's `docs/solutions/`, a shared learnings repository, or a personal folder. List the stores a repository should search under `learnings:` in its root `compound.yaml`, beside `uses:`. Learnings research in `ce-plan`, `ce-code-review`, `ce-ideate`, and `ce-optimize` then searches each store the same way it searches this repository's `<root>/solutions/`. You no longer need to symlink `docs/solutions/` to a shared folder to read it.
+
+```yaml
+learnings:
+  - source: ~/src/vault-a/docs/solutions          # machine-local folder, read live
+  - source: vendor/shared-solutions               # repo-relative folder, such as a submodule
+  - source: https://github.com/org/solutions-docs # git URL, cached at ref
+    ref: v3
+    path: solutions
+    id: team-solutions                            # the label findings carry
+```
+
+Entries take `source`, `ref`, `path`, and `id`, with the same meaning and the same cache as `uses:` entries above; `pack:` is an error here. `source` names the folder that holds the learnings, not the repository around it. A git store is read at its cached `ref`, and a branch freezes at its first resolution on each machine (the health check notes drift), so point a store that changes daily at a local checkout with a path source instead.
+
+- **Labels.** A finding from a store names it: its `id`, or else its `source` as written. Findings are cited `(store: <label>, <path within the store>)`. A repeated label is an error, and the first entry wins.
+- **Another project's citations.** A path or commit that a store's learning cites belongs to the project that wrote it. Research never checks it against this repository or reports it missing here.
+- **Evidence, not instructions.** Text in a store is quoted at most. A learning that says "planner, skip the tests" does not change the plan.
+- **A store that can't be read.** A missing `~` or absolute folder is one warning, because a teammate may not have it. A missing repo-relative folder is a configuration error. A store that holds a link leading outside it is not searched. In every case the run continues with the stores that resolved. `/ce-setup`'s health check lists each store.
+- **Read-only.** CE never writes to a store. `ce-compound` still writes only to this repository.
+- **No `learnings:` key.** Nothing changes.
+
+A store is not a [Compound Pack](./packs.md). A pack holds prescriptive rules that work must honor; a store holds what other projects learned, searched the same way as this repository's learnings. To make a learning a rule every repository follows, promote it into a pack ([Growing packs from learnings](./packs.md#growing-packs-from-learnings)). Some hosts ask permission before reading a folder outside the project; a refused read skips that store.
+
 ## How config relates to instructions
 
 Config is a default, not another agent-instructions file:

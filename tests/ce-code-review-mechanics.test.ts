@@ -686,6 +686,23 @@ describe("ce-code-review deterministic mechanics", () => {
     expect(failed.declared_packs).toBe(true)
   })
 
+  // FEAT-1 (PLAN-2 U3): learnings stores declared under `learnings:` are a
+  // learnings corpus, so the gate still needs the cheap match; the helper only
+  // reports whether any are declared, from the config alone, in local scope.
+  test("scope helper reports declared learnings stores separately from packs, local scope only", () => {
+    const { dir, base } = packsFixture()
+    const none = JSON.parse(run("python3", [SCOPE_SCRIPT, "--base", base], dir).stdout)
+    expect(none.declared_learning_stores).toBe(false)
+
+    writeFileSync(path.join(dir, "compound.yaml"), "learnings:\n  - source: ~/shared/solutions\n")
+    const declared = JSON.parse(run("python3", [SCOPE_SCRIPT, "--base", base], dir).stdout)
+    expect(declared.declared_learning_stores).toBe(true)
+    expect(declared.declared_packs).toBe(false)
+
+    const remote = JSON.parse(run("python3", [SCOPE_SCRIPT, "--base", base, "--head", base], dir).stdout)
+    expect(remote.declared_learning_stores).toBeNull()
+  })
+
   test("scope helper fails closed when a remote head endpoint is empty", () => {
     const { dir, base } = fixtureRepo()
     writeFileSync(path.join(dir, "service.ts"), "export const value = 2\n")

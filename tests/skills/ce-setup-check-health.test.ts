@@ -1645,3 +1645,96 @@ describe("ce-setup check-health config template status", () => {
     expect(result.stdout).toContain("1 project issue(s) found")
   })
 })
+
+// FEAT-1 (PLAN-2 U4): learnings stores declared under `learnings:` in
+// compound.yaml get one line each in the same section as packs.
+describe("ce-setup check-health learnings stores", () => {
+  async function storeRepo(compound: (root: string) => string) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ce-setup-health-"))
+    await initGitRepo(root)
+    await mkdir(path.join(root, ".compound-engineering"), { recursive: true })
+    await copyFile(configTemplate, path.join(root, ".compound-engineering", "config.example.yaml"))
+    await copyFile(configTemplate, path.join(root, ".compound-engineering", "config.yaml"))
+    await writeFile(path.join(root, "compound.yaml"), compound(root))
+    return root
+  }
+
+  test("a resolvable store gets an OK line naming its label", async () => {
+    const root = await storeRepo(() => "learnings:\n  - source: shared/solutions\n    id: vault-a\n")
+    try {
+      await mkdir(path.join(root, "shared", "solutions"), { recursive: true })
+      await writeFile(path.join(root, "shared", "solutions", "a.md"), "---\ntitle: A\n---\nA\n")
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toContain("learnings store vault-a")
+      expect(result.stdout).not.toContain("No packs configured")
+      expect(result.stdout).not.toContain("project issue(s) found")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a missing absolute store is a warning and the check still finishes", async () => {
+    const root = await storeRepo((r) => `learnings:\n  - source: ${path.join(r, "..", "no-such-store")}\n`)
+    try {
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toContain("no-such-store")
+      expect(result.stdout).toContain("does not exist on this machine")
+      expect(result.stdout).not.toContain("project issue(s) found")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a repository without learnings: gets today's section, with no store lines", async () => {
+    const root = await storeRepo(() => "uses: []\n")
+    try {
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toContain("\n Compound Packs\n")
+      expect(result.stdout).toContain("No packs configured")
+      expect(result.stdout).not.toContain("learnings store")
+      expect(result.stdout).not.toContain("Learnings store error:")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a malformed learnings: block is a learnings store error, not a pack error", async () => {
+    const root = await storeRepo(() => "learnings: shared/solutions\n")
+    try {
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toContain("Learnings store error:")
+      expect(result.stdout).not.toContain("Pack config error:")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a pack error whose path mentions learnings stays a pack error", async () => {
+    const root = await storeRepo(() => "uses:\n  - source: team-learnings/missing\n")
+    try {
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.stdout).toContain("Pack config error:")
+      expect(result.stdout).not.toContain("Learnings store error:")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a missing repo-relative store is a learnings store error and a project issue", async () => {
+    const root = await storeRepo(() => "learnings:\n  - source: shared/missing\n")
+    try {
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toContain("Learnings store error:")
+      expect(result.stdout).not.toContain("Pack config error:")
+      expect(result.stdout).toContain("project issue(s) found")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+

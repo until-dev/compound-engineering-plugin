@@ -80,7 +80,7 @@ Because one "give me ideas" prompt returns plausible bullets with no grounding i
 
 ### Grounding before any idea is generated
 
-Every run starts with parallel grounding: the codebase (in repo mode), `docs/solutions/`, web prior art, and optional Slack or issue intelligence. In a repo, each ideation agent then reads the code its ideas rest on and cites the exact `path:line` it read, so ideas point at real code. The web pass is what stops the run from remixing only what's already in the repo or in your head.
+Every run starts with parallel grounding: the codebase (in repo mode), `docs/solutions/` and any declared [learnings stores](./configuration.md#learnings-stores), web prior art, and optional Slack or issue intelligence. In a repo, each ideation agent then reads the code its ideas rest on and cites the exact `path:line` it read, so ideas point at real code. The web pass is what stops the run from remixing only what's already in the repo or in your head.
 
 You can also point the prompt at your own research (a survey export, an analytics dump, a social-listening report). A cheap agent distills it into a citable dossier. It adds sources web research can't reach; it doesn't replace the web pass.
 

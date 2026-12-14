@@ -61,6 +61,7 @@ The lite criteria check is covered by the `tests/skill-eval-cell/catalog.ts` cel
 
 ## Related
 
+- `tests/skills/learnings-citation-owners.test.ts` holds point 3 for citations: every citation marker a learnings researcher prompt teaches must also appear in the references that write its results (`ce-code-review`'s `finish-report.md` and `modes-and-output.md`, `ce-plan`'s `plan-sections.md`). Learnings stores (#494) repeated this miss with the store marker even though their plan cited this learning, so the rule moved from prose to that test.
 - `skills/ce-code-review/references/persona-catalog.md`, `skills/ce-code-review/references/select-and-route.md`, `skills/ce-code-review/references/scope.md`, `skills/ce-code-review/references/finish-review.md`, `skills/ce-code-review/scripts/review-scope.py`
 - `tests/skills/ce-packs-contract.test.ts` ("selects the learnings persona for declared packs", "a contradicted pack rule becomes a numbered finding"), `tests/ce-code-review-mechanics.test.ts` (declared-packs helper cases)
 - `docs/solutions/skill-design/authored-eval-corpora-contain-the-happy-path.md` — the same failure shape at the eval-corpus level
