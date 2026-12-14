@@ -1,6 +1,12 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -122,10 +128,19 @@ beforeAll(() => {
 // (issue #1725). Layout:
 //   code/                  superproject; src/lib/foo.ts committed at codeSha
 //   code/docs/             submodule (its own repo, nothing from code/ in it)
-//   code/docs/solutions/   where the doc under test lives
+//   code/docs/solutions/   where the docs under test live
+// The superproject's simulated origin/main holds codeSha plus
+// src/lib/upstream-only.ts (upstreamOnlySha); its HEAD adds the submodule
+// on top of codeSha (localSha), so localSha is reachable from HEAD only.
 // A citation of `src/lib/foo.ts` or codeSha is correct: both are in the
 // repository whose code the doc describes, one directory above the store.
-function makeSubmoduleStore(): { superproject: string; codeSha: string } {
+interface SubmoduleStore {
+  superproject: string
+  codeSha: string
+  localSha: string
+}
+
+function makeSubmoduleStore(): SubmoduleStore {
   const root = mkdtempSync(path.join(tmpdir(), "doc-claims-submodule-"))
   const superproject = path.join(root, "code")
   const store = path.join(root, "docs-store")
@@ -142,6 +157,21 @@ function makeSubmoduleStore(): { superproject: string; codeSha: string } {
   sh(superproject, "git", ["commit", "-m", "init"])
   const codeSha = sh(superproject, "git", ["rev-parse", "HEAD"])
 
+  sh(superproject, "git", ["checkout", "-b", "upstream-work"])
+  writeFileSync(
+    path.join(superproject, "src/lib/upstream-only.ts"),
+    "export const u = 1\n",
+  )
+  sh(superproject, "git", ["add", "-A"])
+  sh(superproject, "git", ["commit", "-m", "upstream only"])
+  const upstreamOnlySha = sh(superproject, "git", ["rev-parse", "HEAD"])
+  sh(superproject, "git", [
+    "update-ref",
+    "refs/remotes/origin/main",
+    upstreamOnlySha,
+  ])
+  sh(superproject, "git", ["checkout", "main"])
+
   sh(store, "git", ["commit", "--allow-empty", "-m", "init"])
   sh(superproject, "git", [
     "-c",
@@ -152,8 +182,9 @@ function makeSubmoduleStore(): { superproject: string; codeSha: string } {
     "docs",
   ])
   sh(superproject, "git", ["commit", "-m", "add docs submodule"])
+  const localSha = sh(superproject, "git", ["rev-parse", "HEAD"])
   mkdirSync(path.join(superproject, "docs/solutions"), { recursive: true })
-  return { superproject, codeSha }
+  return { superproject, codeSha, localSha }
 }
 
 let docCounter = 0
@@ -780,31 +811,152 @@ raise SystemExit(0 if got == "src/real-file.ts" else 1)
       })
 
       describe("when the learnings store is a submodule of the code repo", () => {
-        test("passes a path that exists in the superproject (#1725)", () => {
-          const { superproject } = makeSubmoduleStore()
-          const docPath = path.join(superproject, "docs/solutions/x.md")
-          writeFileSync(
-            docPath,
-            FRONTMATTER + "\nSee `src/lib/foo.ts`.\n",
-            "utf8",
+        let store: SubmoduleStore
+        let storeDocCounter = 0
+        beforeAll(() => {
+          store = makeSubmoduleStore()
+        })
+        function writeStoreDoc(body: string): string {
+          const docPath = path.join(
+            store.superproject,
+            `docs/solutions/doc-${storeDocCounter++}.md`,
           )
-          const result = runValidator(skillDir, docPath)
+          writeFileSync(docPath, FRONTMATTER + "\n" + body, "utf8")
+          return docPath
+        }
+
+        test("passes a path that exists in the superproject (#1725)", () => {
+          const result = runValidator(
+            skillDir,
+            writeStoreDoc("See `src/lib/foo.ts`.\n"),
+          )
           expect(result.stdout).not.toContain("FLAG path `src/lib/foo.ts`")
           expect(result.code).toBe(0)
         })
 
         test("passes a commit of the superproject cited as a commit (#1725)", () => {
-          const { superproject, codeSha } = makeSubmoduleStore()
-          const sha = mixedShaPrefix(codeSha)
-          const docPath = path.join(superproject, "docs/solutions/x.md")
-          writeFileSync(
-            docPath,
-            FRONTMATTER + `\nFixed in commit ${sha}.\n`,
-            "utf8",
+          const sha = mixedShaPrefix(store.codeSha)
+          const result = runValidator(
+            skillDir,
+            writeStoreDoc(`Fixed in commit ${sha}.\n`),
           )
-          const result = runValidator(skillDir, docPath)
           expect(result.stdout).not.toContain(`FLAG sha ${sha}`)
           expect(result.code).toBe(0)
+        })
+
+        test("passes a path that exists in the store itself", () => {
+          const docPath = writeStoreDoc("See `solutions/kept.md`.\n")
+          writeFileSync(
+            path.join(store.superproject, "docs/solutions/kept.md"),
+            "# kept\n",
+          )
+          const result = runValidator(skillDir, docPath)
+          expect(result.code).toBe(0)
+        })
+
+        test("flags a path in neither repository, naming both locations", () => {
+          const result = runValidator(
+            skillDir,
+            writeStoreDoc("See `src/lib/missing.ts`.\n"),
+          )
+          expect(result.code).toBe(1)
+          expect(result.stdout).toContain("FLAG path `src/lib/missing.ts`")
+          expect(result.stdout).toContain(
+            `or origin/main, or its superproject ${realpathSync(store.superproject)} or origin/main`,
+          )
+          expect(result.stdout).toContain("Only those locations were searched")
+        })
+
+        test("checks a `../` citation that leaves the store in the superproject", () => {
+          const found = runValidator(
+            skillDir,
+            writeStoreDoc("See `../../src/lib/foo.ts`.\n"),
+          )
+          expect(found.code).toBe(0)
+          const missing = runValidator(
+            skillDir,
+            writeStoreDoc("See `../../src/lib/missing.ts`.\n"),
+          )
+          expect(missing.code).toBe(1)
+          expect(missing.stdout).toContain(
+            "FLAG path `../../src/lib/missing.ts`",
+          )
+        })
+
+        test("checks an absolute citation into the superproject", () => {
+          const real = realpathSync(store.superproject)
+          const found = runValidator(
+            skillDir,
+            writeStoreDoc(`See \`${real}/src/lib/foo.ts\`.\n`),
+          )
+          expect(found.code).toBe(0)
+          expect(found.stdout).toContain("checked 1 paths")
+          const missing = runValidator(
+            skillDir,
+            writeStoreDoc(`See \`${real}/src/lib/missing.ts\`.\n`),
+          )
+          expect(missing.code).toBe(1)
+          expect(missing.stdout).toContain("FLAG path `src/lib/missing.ts`")
+        })
+
+        test("checks a cited line against the superproject's file", () => {
+          const inside = runValidator(
+            skillDir,
+            writeStoreDoc("See `src/lib/foo.ts:1`.\n"),
+          )
+          expect(inside.code).toBe(0)
+          const past = runValidator(
+            skillDir,
+            writeStoreDoc("See `src/lib/foo.ts:99`.\n"),
+          )
+          expect(past.code).toBe(1)
+          expect(past.stdout).toContain("FLAG line `src/lib/foo.ts:99`")
+          expect(past.stdout).toContain("has 1 line, so line 99")
+        })
+
+        test("classifies a path only at the superproject's upstream as stale-checkout", () => {
+          const result = runValidator(
+            skillDir,
+            writeStoreDoc("See `src/lib/upstream-only.ts`.\n"),
+          )
+          expect(result.code).toBe(1)
+          expect(result.stdout).toContain(
+            `exists at origin/main in the superproject ${realpathSync(store.superproject)}`,
+          )
+        })
+
+        test("flags a superproject commit reachable from its HEAD only", () => {
+          const sha = mixedShaPrefix(store.localSha)
+          const result = runValidator(
+            skillDir,
+            writeStoreDoc(`Landed in commit ${sha}.\n`),
+          )
+          expect(result.code).toBe(1)
+          expect(result.stdout).toContain(
+            `FLAG sha ${sha} (line 10) — reachable from HEAD but not origin/main`,
+          )
+        })
+
+        test("still flags a fabricated commit, naming the superproject", () => {
+          const result = runValidator(
+            skillDir,
+            writeStoreDoc("Fixed in commit 0123456789abcdef0123.\n"),
+          )
+          expect(result.code).toBe(1)
+          expect(result.stdout).toContain(
+            "FLAG sha 0123456789abcdef0123 (line 10) — does not resolve to a " +
+              "commit in this repository or its superproject",
+          )
+        })
+
+        test("still notes an unresolved hex word with no commit cue", () => {
+          const result = runValidator(
+            skillDir,
+            writeStoreDoc("The session was 0123456789abcdef0123.\n"),
+          )
+          expect(result.code).toBe(0)
+          expect(result.stdout).toContain("NOTE sha 0123456789abcdef0123")
+          expect(result.stdout).not.toContain("FLAG sha")
         })
       })
     })

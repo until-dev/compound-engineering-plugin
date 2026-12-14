@@ -13,6 +13,13 @@ Scope: mechanical grounding checks on a written doc's *body*. Complements
 validate-frontmatter.py (parser-safety) — this script checks the body's
 citations against the repository:
 
+    0. The repository is the one the doc sits in. When that repository is a
+       git submodule (a learnings store mounted inside the code repo it
+       documents), citations it does not hold are also checked against its
+       superproject, one level up, with that repository's own HEAD and
+       upstream default branch. A cited location that names a place (an
+       absolute path, or a '../' path) is checked only in the repository
+       that contains it. Nothing beyond those two repositories is searched.
     1. Cited repo-relative paths (backticked, containing at least one '/')
        exist in the working tree, including already-absolute citations that
        fall inside the repo (rewritten to repo-relative before candidacy).
@@ -287,21 +294,22 @@ def main(argv: list[str]) -> int:
     flags: list[str] = []
 
     # --- Repo context -----------------------------------------------------
+    def find_upstream(root: str) -> str | None:
+        code, ref = git(["rev-parse", "--abbrev-ref", "origin/HEAD"], root)
+        if code == 0 and ref:
+            return ref
+        for candidate in ("origin/main", "origin/master"):
+            code, _ = git(["rev-parse", "--verify", "--quiet", candidate], root)
+            if code == 0:
+                return candidate
+        return None
+
     code, repo_root = git(["rev-parse", "--show-toplevel"], doc_dir)
     in_git = code == 0 and bool(repo_root)
     upstream: str | None = None
+    superproject: str | None = None
     if in_git:
-        code, ref = git(["rev-parse", "--abbrev-ref", "origin/HEAD"], repo_root)
-        if code == 0 and ref:
-            upstream = ref
-        else:
-            for candidate in ("origin/main", "origin/master"):
-                code, _ = git(
-                    ["rev-parse", "--verify", "--quiet", candidate], repo_root
-                )
-                if code == 0:
-                    upstream = candidate
-                    break
+        upstream = find_upstream(repo_root)
         if upstream:
             code, behind = git(
                 ["rev-list", "--count", f"HEAD..{upstream}"], repo_root
@@ -317,53 +325,86 @@ def main(argv: list[str]) -> int:
                 "INFO: no upstream default branch found — "
                 "path/SHA classification limited to HEAD"
             )
+        # Empty for an ordinary repo or linked worktree; any failure (including
+        # a git too old for the flag) leaves the check scoped to the doc's repo.
+        code, sup = git(["rev-parse", "--show-superproject-working-tree"], repo_root)
+        if code == 0 and sup:
+            superproject = sup
     else:
         infos.append(
             "INFO: not a git repository — path and SHA classification skipped "
             "(scaffold and link checks still apply)"
         )
 
-    def upstream_has_path(path: str) -> bool:
-        if not (in_git and upstream):
-            return False
-        code, _ = git(["cat-file", "-e", f"{upstream}:{path}"], repo_root)
-        return code == 0
+    # Repositories a citation can belong to, the doc's own first. Each carries
+    # its own upstream ref, since a superproject tracks a different remote.
+    repos: list[tuple[str, str | None]] = []
+    if in_git:
+        repos.append((repo_root, upstream))
+        if superproject:
+            repos.append((superproject, find_upstream(superproject)))
 
-    def head_has_path(path: str) -> bool:
-        if not in_git:
-            return False
-        code, _ = git(["cat-file", "-e", f"HEAD:{path}"], repo_root)
-        return code == 0
+    def describe_roots(roots: list[tuple[str, str | None]]) -> str:
+        """Each searched repository with its upstream ref, the doc's own
+        first; a lone root reads exactly as it did before superprojects."""
+        return ", or ".join(
+            ("" if root == repo_root or len(roots) == 1 else "its superproject ")
+            + root
+            + (f" or {ref}" if ref else "")
+            for root, ref in roots
+        )
+
+    def repo_containing(location: str) -> tuple[tuple[str, str | None], str] | None:
+        """The innermost repository holding an absolute location, with the
+        location relative to it. The doc's repo is nested in its superproject,
+        so it is tried first."""
+        for root, ref in repos:
+            rel = os.path.relpath(location, os.path.realpath(root))
+            if rel != ".." and not rel.startswith(".." + os.sep):
+                return (root, ref), rel.replace("\\", "/")
+        return None
 
     # --- 1. Cited repo paths ----------------------------------------------
     checked_paths = 0
-    seen_paths: set[str] = set()
+    seen_paths: set[tuple[tuple[str, ...], str]] = set()
     seen_line_refs: set[tuple[str, int]] = set()
     line_totals: dict[str, int | None] = {}
     base = repo_root if in_git else os.getcwd()
     for raw in BACKTICK_RE.findall(body):
         token = normalize_path(raw)
         rewritten_abs = False
-        if in_git:
-            before = token
-            token = strip_repo_prefix(token, base)
-            rewritten_abs = token != before
+        roots = repos
+        if in_git and os.path.isabs(token):
+            for root, ref in repos:
+                rel = strip_repo_prefix(token, root)
+                if rel != token:
+                    token, rewritten_abs, roots = rel, True, [(root, ref)]
+                    break
         if not is_path_candidate(token, known_path=rewritten_abs):
             continue
         check = token
         if token.startswith("../") or "/../" in token:
             # A `../` citation is doc-relative (matching how markdown links
-            # resolve), so map it to a repo-root path before checking.
+            # resolve), so map it to a path in the repo that contains it.
             if not in_git:
                 continue
-            resolved = os.path.realpath(os.path.join(doc_dir, token))
-            check = os.path.relpath(resolved, os.path.realpath(base))
-            if check.startswith(".."):
-                continue  # escapes the repo — not checkable as a repo path
-        full = os.path.join(base, check)
+            found = repo_containing(
+                os.path.realpath(os.path.join(doc_dir, token))
+            )
+            if found is None:
+                continue  # escapes every repo — not checkable as a repo path
+            owner, check = found
+            roots = [owner]
+        if not roots:
+            roots = [(base, None)]
+        found_root = next(
+            (root for root, _ in roots if os.path.exists(os.path.join(root, check))),
+            None,
+        )
+        full = os.path.join(found_root or roots[0][0], check)
         line_end = cited_line_end(raw)
-        if line_end is not None and (check, line_end) not in seen_line_refs:
-            seen_line_refs.add((check, line_end))
+        if line_end is not None and (full, line_end) not in seen_line_refs:
+            seen_line_refs.add((full, line_end))
             if full not in line_totals:
                 line_totals[full] = count_lines(full)
             total = line_totals[full]
@@ -375,39 +416,60 @@ def main(argv: list[str]) -> int:
                     "Cite the function, class, or config key instead, or "
                     "annotate it as a pre-fix state."
                 )
-        if check in seen_paths:
+        seen_key = (tuple(root for root, _ in roots), check)
+        if seen_key in seen_paths:
             continue
-        seen_paths.add(check)
-        if os.path.exists(full):
+        seen_paths.add(seen_key)
+        if found_root is not None:
             checked_paths += 1
             continue
-        tracked_head = head_has_path(check)
-        tracked_upstream = upstream_has_path(check)
-        if not (tracked_head or tracked_upstream) and not is_path_shaped(
-            check, base
+        head_root = next(
+            (
+                root
+                for root, _ in roots
+                if in_git and git(["cat-file", "-e", f"HEAD:{check}"], root)[0] == 0
+            ),
+            None,
+        )
+        upstream_hit = next(
+            (
+                (root, ref)
+                for root, ref in roots
+                if ref and git(["cat-file", "-e", f"{ref}:{check}"], root)[0] == 0
+            ),
+            None,
+        )
+        if not (head_root or upstream_hit) and not any(
+            is_path_shaped(check, root) for root, _ in roots
         ):
             continue  # branch name / provider ID, not a path citation
         checked_paths += 1
         loc = loc_suffix(raw)
-        if tracked_head:
+        if head_root:
+            where = "" if head_root == repo_root else f" of the superproject {head_root}"
             flags.append(
-                f"FLAG path `{token}`{loc} — tracked at HEAD but missing from "
-                "the working tree: deleted or uncommitted removal? Annotate as "
-                "historical (e.g. removed by this fix) or restore it."
+                f"FLAG path `{token}`{loc} — tracked at HEAD{where} but missing "
+                "from the working tree: deleted or uncommitted removal? Annotate "
+                "as historical (e.g. removed by this fix) or restore it."
             )
-        elif tracked_upstream:
+        elif upstream_hit:
+            root, ref = upstream_hit
+            where = "" if root == repo_root else f" in the superproject {root}"
             flags.append(
                 f"FLAG path `{token}`{loc} — not in working tree but exists at "
-                f"{upstream}: stale checkout? Annotate or verify against upstream."
+                f"{ref}{where}: stale checkout? Annotate or verify against upstream."
             )
         else:
             flags.append(
-                f"FLAG path `{token}`{loc} — not found under {base}"
-                + (f" or {upstream}" if upstream else "")
-                + ". Only that location was searched; check other repos or "
-                "stores before treating the citation as wrong. Fix the "
-                "citation, or annotate it as historical (e.g. removed by "
-                "this fix)."
+                f"FLAG path `{token}`{loc} — not found under {describe_roots(roots)}"
+                + (
+                    ". Only that location was searched"
+                    if len(roots) == 1
+                    else ". Only those locations were searched"
+                )
+                + "; check other repos or stores before treating the citation "
+                "as wrong. Fix the citation, or annotate it as historical (e.g. "
+                "removed by this fix)."
             )
 
     # --- 2. Cited commit SHAs ----------------------------------------------
@@ -433,8 +495,17 @@ def main(argv: list[str]) -> int:
                 seen_shas[sha] = (line_no, True)
         for sha in order:
             line_no, cited = seen_shas[sha]
-            code, _ = git(["cat-file", "-e", f"{sha}^{{commit}}"], repo_root)
-            resolved = code == 0
+            # The doc's repo first, then its superproject; a commit is
+            # classified in the repository whose object store holds it.
+            owner = next(
+                (
+                    (root, ref)
+                    for root, ref in repos
+                    if git(["cat-file", "-e", f"{sha}^{{commit}}"], root)[0] == 0
+                ),
+                None,
+            )
+            resolved = owner is not None
             loc = f" (line {line_no})"
             if not resolved:
                 if not cited:
@@ -451,36 +522,38 @@ def main(argv: list[str]) -> int:
                 checked_shas += 1
                 flags.append(
                     f"FLAG sha {sha}{loc} — does not resolve to a commit in this "
-                    "repository. Replace with the PR number, or drop it."
+                    + ("repository or its superproject" if superproject else "repository")
+                    + ". Replace with the PR number, or drop it."
                 )
                 continue
             checked_shas += 1
+            sha_root, sha_upstream = owner
             in_head = (
-                git(["merge-base", "--is-ancestor", sha, "HEAD"], repo_root)[0] == 0
+                git(["merge-base", "--is-ancestor", sha, "HEAD"], sha_root)[0] == 0
             )
             in_up = (
-                upstream is not None
-                and git(["merge-base", "--is-ancestor", sha, upstream], repo_root)[0]
+                sha_upstream is not None
+                and git(["merge-base", "--is-ancestor", sha, sha_upstream], sha_root)[0]
                 == 0
             )
-            if in_head and (in_up or upstream is None):
+            if in_head and (in_up or sha_upstream is None):
                 continue
             if in_head and not in_up:
                 flags.append(
-                    f"FLAG sha {sha}{loc} — reachable from HEAD but not {upstream}: "
+                    f"FLAG sha {sha}{loc} — reachable from HEAD but not {sha_upstream}: "
                     "local-only commit whose SHA may be rewritten on merge "
                     "(rebase/squash). Prefer citing the PR number."
                 )
             elif in_up:
                 flags.append(
                     f"FLAG sha {sha}{loc} — not reachable from HEAD but reachable "
-                    f"from {upstream}: this checkout predates the merge. Add a "
+                    f"from {sha_upstream}: this checkout predates the merge. Add a "
                     "temporal qualifier or verify the claim via gh."
                 )
             else:
                 flags.append(
                     f"FLAG sha {sha}{loc} — exists but unreachable from HEAD"
-                    + (f" or {upstream}" if upstream else "")
+                    + (f" or {sha_upstream}" if sha_upstream else "")
                     + ": likely a rebased-away commit. Prefer citing the PR number."
                 )
 
