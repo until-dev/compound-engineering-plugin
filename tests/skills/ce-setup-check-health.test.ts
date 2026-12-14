@@ -1649,7 +1649,7 @@ describe("ce-setup check-health config template status", () => {
 // FEAT-1 (PLAN-2 U4): learnings stores declared under `learnings:` in
 // compound.yaml get one line each in the same section as packs.
 describe("ce-setup check-health learnings stores", () => {
-  async function storeRepo(compound: string) {
+  async function storeRepo(compound: (root: string) => string) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ce-setup-health-"))
     await initGitRepo(root)
     await mkdir(path.join(root, ".compound-engineering"), { recursive: true })
