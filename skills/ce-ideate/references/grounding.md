@@ -54,7 +54,7 @@ Run grounding agents in parallel in the **foreground** (do not background — re
    >
    > Research artifacts (gist-only under `Additional context` — do not fully read; a separate agent distills these): {research_artifact_files, or "none"}
 
-2. **Learnings search** — when `<root>/solutions/` holds at least one markdown file, read `references/agents/learnings-researcher.md` and dispatch a generic subagent seeded with that local prompt plus a brief summary of the ideation focus. An empty or missing store has nothing to search, so skip it.
+2. **Learnings search** — first resolve the learnings stores (see **Learnings stores** below). When `<root>/solutions/` or any resolved learnings store holds a markdown file, read `references/agents/learnings-researcher.md` and dispatch a generic subagent seeded with that local prompt, a brief summary of the ideation focus, and the search-root list. An empty or missing store has nothing to search, so skip it.
 
 3. **Web research** (always-on; see "Web research" subsection below for skip-phrase and cache handling).
 
@@ -74,7 +74,7 @@ Run grounding agents in parallel in the **foreground** (do not background — re
 
 1. **User-context synthesis** — dispatch a general-purpose sub-agent (cheapest capable model) to read the user-supplied context from Phase 0.4 intake plus any rich-prompt material — **excluding any file the routing test above classified as evidence**, which goes to a distiller instead and must not also reach synthesis — and return a structured grounding summary that mirrors the codebase-context shape (project shape → topic shape; notable patterns → stated constraints; pain points → user-named pain points; leverage points → opportunity hooks the context implies). This keeps Phase 2 sub-agents agnostic to grounding source.
 
-2. **Learnings search** *(elsewhere-software only; skipped by default in elsewhere-non-software)* — read `references/agents/learnings-researcher.md` and dispatch a generic subagent seeded with that local prompt plus the topic summary in case relevant institutional knowledge exists (skill-design patterns, prior solutions in similar shape). As in repo mode, skip it when `<root>/solutions/` holds no markdown file. Skip for elsewhere-non-software: the CWD's `<root>/solutions/` is unlikely to be topically relevant for non-digital topics, and running it risks polluting generation with unrelated engineering patterns.
+2. **Learnings search** *(elsewhere-software only; skipped by default in elsewhere-non-software)* — read `references/agents/learnings-researcher.md` and dispatch a generic subagent seeded with that local prompt plus the topic summary in case relevant institutional knowledge exists (skill-design patterns, prior solutions in similar shape). As in repo mode, resolve the learnings stores first, pass the search-root list, and skip it when neither `<root>/solutions/` nor any resolved learnings store holds a markdown file. Skip for elsewhere-non-software: the CWD's `<root>/solutions/` is unlikely to be topically relevant for non-digital topics, and running it risks polluting generation with unrelated engineering patterns.
 
 3. **Web research** — same as repo mode (see subsection below).
 
@@ -136,3 +136,15 @@ Two overrides raise the whole ideation fleet to the ceiling tier: surprise-me mo
 ## Asking inside this phase
 
 The issue-scoping question below is the only blocking question this phase may ask. Ask it through the host's blocking question tool, with the fallback SKILL.md Boundary 4 states.
+
+### Learnings stores
+
+The repository may declare learnings stores, folders of learnings another project wrote, under `learnings:` in its root `compound.yaml`. Resolve them with this skill's resolver as one command:
+
+```bash
+SKILL_DIR="<absolute path of the directory containing the SKILL.md you just read>";
+PY="$(for c in python3 python py; do command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1 && { echo "$c"; break; }; done)"; [ -n "$PY" ] || { echo "no working Python 3 interpreter on PATH" >&2; exit 1; };
+"$PY" "$SKILL_DIR/scripts/packs-resolve.py"
+```
+
+Its `learning_stores` list holds the learnings stores the repository declares under `learnings:` in `compound.yaml`: add each store's `id` (its label) and `dir` to the researcher's search-root list, except a store whose `dir` is the resolved `<root>/solutions/` itself. Show each of its `errors` and `warnings` lines once and never write them into the output document; a store that failed to resolve is skipped, never a reason to stop. With no `learnings:` key there is no `learning_stores` list and nothing changes. When the command yields no JSON, search `<root>/solutions/` alone and say so once.

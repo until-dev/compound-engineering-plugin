@@ -4,7 +4,17 @@ Read this after the spec is saved and follow it through the approval gate. A gat
 
 ### 0.3 Search Prior Learnings
 
-Resolve `<root>` first (the body's Artifact Root rule); pass its resolved path to the researcher. When `<root>/solutions/` holds at least one markdown file, read `references/agents/learnings-researcher.md` and dispatch a generic subagent seeded with that local prompt to search for prior optimization work on similar topics. An empty or missing store has nothing to search, so skip this step. Do not dispatch a standalone agent by type/name. If relevant learnings exist, incorporate them into the approach.
+Resolve `<root>` first (the body's Artifact Root rule); pass its resolved path to the researcher. Then resolve the learnings stores the repository declares under `learnings:` in its root `compound.yaml`, folders of learnings another project wrote, with this skill's resolver as one command:
+
+```bash
+SKILL_DIR="<absolute path of the directory containing the SKILL.md you just read>";
+PY="$(for c in python3 python py; do command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1 && { echo "$c"; break; }; done)"; [ -n "$PY" ] || { echo "no working Python 3 interpreter on PATH" >&2; exit 1; };
+"$PY" "$SKILL_DIR/scripts/packs-resolve.py"
+```
+
+Its `learning_stores` list holds the learnings stores the repository declares under `learnings:` in `compound.yaml`: add each store's `id` (its label) and `dir` to the researcher's search-root list, except a store whose `dir` is the resolved `<root>/solutions/` itself. Show each of its `errors` and `warnings` lines once and never write them into the output document; a store that failed to resolve is skipped, never a reason to stop. With no `learnings:` key there is no `learning_stores` list and nothing changes. When the command yields no JSON, search `<root>/solutions/` alone and say so once.
+
+When `<root>/solutions/` or any resolved learnings store holds a markdown file, read `references/agents/learnings-researcher.md` and dispatch a generic subagent seeded with that local prompt and the search-root list to search for prior optimization work on similar topics. An empty or missing store has nothing to search, so skip this step. Do not dispatch a standalone agent by type/name. If relevant learnings exist, incorporate them into the approach.
 
 A generic subagent is one whose whole brief is the prompt you send it. When the host's subagent tool makes you name an agent, use only a name you have seen the host list, and list its agents before the first dispatch if you have not. Pick the plain one that adds no role of its own, which still counts as a generic subagent. Never pick a specialist, such as a reviewer or worker agent, whose own role prompt, output format, or tool limits would replace or narrow your prompt.
 

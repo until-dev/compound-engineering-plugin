@@ -171,21 +171,12 @@ PACKS_RESOLVER = Path(__file__).resolve().parent / "packs-resolve.py"
 PACKS_RESOLVER_TIMEOUT = 30.0
 
 
-def declared_packs() -> tuple[bool | None, int]:
-    """Whether the local `compound.yaml` declares Compound Packs, from that file alone.
-
-    Runs the sibling resolver in `--declared-only` mode, which parses the
-    `uses:` list from the root `compound.yaml` and shape-checks each entry with no
-    git or cache work. Its `declared` is true when any entry parsed or the block
-    is malformed -- a broken declaration is still one the learnings pass must
-    surface in Coverage. ``None`` means the helper could not tell (resolver
-    missing, crashed, timed out, or answered without `declared`); the caller
-    then falls closed to reading that file's `uses:` key itself. The second
-    value keeps the `pack_roots` output slot and is always 0: nothing resolves
-    here.
-    """
+def _declared_config() -> dict | None:
+    """The resolver's `--declared-only` answer for the local `compound.yaml`, or
+    None when the helper could not get one (resolver missing, crashed, timed
+    out, or printed something other than a JSON object)."""
     if not PACKS_RESOLVER.is_file():
-        return None, 0
+        return None
     try:
         proc = subprocess.run(
             [sys.executable, str(PACKS_RESOLVER), "--declared-only"],
@@ -196,14 +187,42 @@ def declared_packs() -> tuple[bool | None, int]:
             timeout=PACKS_RESOLVER_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None, 0
+        return None
     if proc.returncode != 0:
-        return None, 0
+        return None
     try:
         data = json.loads(proc.stdout)
     except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def declared_learning_stores(data: dict | None) -> bool | None:
+    """Whether the local `compound.yaml` declares learnings stores under
+    `learnings:`, from the same `--declared-only` answer. A broken entry is
+    still a declaration. ``None`` means the helper could not tell, and the
+    caller reads that file's `learnings:` key itself."""
+    if data is None or not isinstance(data.get("declared"), bool):
+        return None
+    return data.get("learnings_declared", False) is True
+
+
+def declared_packs(data: dict | None) -> tuple[bool | None, int]:
+    """Whether the local `compound.yaml` declares Compound Packs, from that file alone.
+
+    Reads the sibling resolver's `--declared-only` answer (`_declared_config`),
+    which parses the `uses:` list from the root `compound.yaml` and shape-checks
+    each entry with no git or cache work. Its `declared` is true when any entry parsed or the block
+    is malformed -- a broken declaration is still one the learnings pass must
+    surface in Coverage. ``None`` means the helper could not tell (resolver
+    missing, crashed, timed out, or answered without `declared`); the caller
+    then falls closed to reading that file's `uses:` key itself. The second
+    value keeps the `pack_roots` output slot and is always 0: nothing resolves
+    here.
+    """
+    if data is None:
         return None, 0
-    declared = data.get("declared") if isinstance(data, dict) else None
+    declared = data.get("declared")
     if not isinstance(declared, bool):
         return None, 0
     return declared, 0
@@ -212,16 +231,20 @@ def declared_packs() -> tuple[bool | None, int]:
 def repo_signals(docs_root: str | None, local_scope: bool) -> dict[str, object]:
     """Facts about the repo, not the diff: present in every result shape.
 
-    `declared_packs` describes the local checkout's config, which is not the
-    reviewed tree's config in remote scope, so it is evaluated only when
-    `local_scope` is true and reported as ``None`` otherwise.
+    `declared_packs` and `declared_learning_stores` describe the local
+    checkout's config, which is not the reviewed tree's config in remote scope,
+    so they are evaluated only when `local_scope` is true and reported as
+    ``None`` otherwise.
     """
     learnings_corpus = has_learnings_corpus(docs_root)
-    declared, pack_roots = declared_packs() if local_scope else (None, 0)
+    config = _declared_config() if local_scope else None
+    declared, pack_roots = declared_packs(config) if local_scope else (None, 0)
+    stores = declared_learning_stores(config) if local_scope else None
     return {
         "has_learnings_corpus": learnings_corpus,
         "declared_packs": declared,
         "pack_roots": pack_roots,
+        "declared_learning_stores": stores,
     }
 
 

@@ -116,7 +116,7 @@ describe("every caller resolves stores and counts them (U3)", () => {
     const rule = /`learnings-researcher` — [^\n]*declared learnings store[^\n]*declared_learning_stores/
     expect(read("skills/ce-code-review/references/select-and-route.md")).toMatch(rule)
     expect(read("skills/ce-code-review/references/persona-catalog.md")).toMatch(/declared learnings store[^\n]*declared_learning_stores/)
-    expect(read("skills/ce-code-review/references/select-and-route.md")).toMatch(/corpus existence alone[^\n]*|the existence of a corpus alone is not enough/)
+    expect(read("skills/ce-code-review/references/select-and-route.md")).toContain("the existence of a corpus alone is not enough")
   })
 
   test("ce-code-review's scope reference describes the declared_learning_stores fact as local-scope only", () => {
