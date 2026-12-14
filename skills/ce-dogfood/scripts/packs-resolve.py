@@ -869,6 +869,12 @@ def resolve_entry(entry: dict, repo_root: str, roots: list, warnings: list, erro
         roots.append(root)
 
 
+def _store_label(entry: dict) -> str:
+    """A `learnings:` entry's location, marked so every message about it says
+    it concerns a learnings store rather than a pack."""
+    return f"{_entry_label(entry)} (learnings store)"
+
+
 def _store_entry_ok(entry: dict, label: str, errors: list) -> bool:
     """Shape checks for one `learnings:` entry: the shared ones, plus no
     pack-only keys."""
@@ -882,7 +888,7 @@ def _store_entry_ok(entry: dict, label: str, errors: list) -> bool:
 def resolve_store(entry: dict, repo_root: str, stores: list, warnings: list, errors: list) -> None:
     """Resolve one `learnings:` entry into `stores`. The store is searched as
     it stands, so a link anywhere in it that leaves its boundary refuses it."""
-    label = _entry_label(entry)
+    label = _store_label(entry)
     if not _store_entry_ok(entry, label, errors):
         return
     resolved = _resolve_source(entry, label, repo_root, warnings, errors, missing_local_warns=True)
@@ -1011,7 +1017,7 @@ def _main(argv: list) -> int:
         declared = bool(entries or errors)
         if learnings is not None:
             for entry in learnings["_parsed"]:
-                _store_entry_ok(entry, _entry_label(entry), store_errors)
+                _store_entry_ok(entry, _store_label(entry), store_errors)
         return _emit(True, entries, roots, warnings, errors + store_errors, declared=declared,
                      learnings=learnings)
 
@@ -1040,7 +1046,7 @@ def _main(argv: list) -> int:
             try:
                 resolve_store(entry, repo_root, stores, warnings, errors)
             except Exception as exc:  # one entry's surprise is that entry's error, not everyone's
-                errors.append(f"{_entry_label(entry)}: unexpected error resolving learnings store: {exc}")
+                errors.append(f"{_store_label(entry)}: unexpected error resolving learnings store: {exc}")
         learnings["stores"] = _dedupe_stores(stores, warnings, errors)
     return _emit(False, entries, final, warnings, errors, learnings=learnings)
 
