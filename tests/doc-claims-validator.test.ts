@@ -118,6 +118,44 @@ beforeAll(() => {
   localOnlySha = sh(repo, "git", ["rev-parse", "HEAD"])
 })
 
+// A learnings store that is a git submodule of the code repo it documents
+// (issue #1725). Layout:
+//   code/                  superproject; src/lib/foo.ts committed at codeSha
+//   code/docs/             submodule (its own repo, nothing from code/ in it)
+//   code/docs/solutions/   where the doc under test lives
+// A citation of `src/lib/foo.ts` or codeSha is correct: both are in the
+// repository whose code the doc describes, one directory above the store.
+function makeSubmoduleStore(): { superproject: string; codeSha: string } {
+  const root = mkdtempSync(path.join(tmpdir(), "doc-claims-submodule-"))
+  const superproject = path.join(root, "code")
+  const store = path.join(root, "docs-store")
+  for (const dir of [superproject, store]) {
+    mkdirSync(dir, { recursive: true })
+    sh(dir, "git", ["init", "-b", "main"])
+    sh(dir, "git", ["config", "user.email", "test@example.com"])
+    sh(dir, "git", ["config", "user.name", "Test"])
+    sh(dir, "git", ["config", "commit.gpgsign", "false"])
+  }
+  mkdirSync(path.join(superproject, "src/lib"), { recursive: true })
+  writeFileSync(path.join(superproject, "src/lib/foo.ts"), "export const x = 1\n")
+  sh(superproject, "git", ["add", "-A"])
+  sh(superproject, "git", ["commit", "-m", "init"])
+  const codeSha = sh(superproject, "git", ["rev-parse", "HEAD"])
+
+  sh(store, "git", ["commit", "--allow-empty", "-m", "init"])
+  sh(superproject, "git", [
+    "-c",
+    "protocol.file.allow=always",
+    "submodule",
+    "add",
+    store,
+    "docs",
+  ])
+  sh(superproject, "git", ["commit", "-m", "add docs submodule"])
+  mkdirSync(path.join(superproject, "docs/solutions"), { recursive: true })
+  return { superproject, codeSha }
+}
+
 let docCounter = 0
 function writeRepoDoc(body: string): string {
   const filePath = path.join(
@@ -739,6 +777,35 @@ raise SystemExit(0 if got == "src/real-file.ts" else 1)
         })
         expect(result.status).toBe(2)
         expect(result.stderr).toContain("usage")
+      })
+
+      describe("when the learnings store is a submodule of the code repo", () => {
+        test("passes a path that exists in the superproject (#1725)", () => {
+          const { superproject } = makeSubmoduleStore()
+          const docPath = path.join(superproject, "docs/solutions/x.md")
+          writeFileSync(
+            docPath,
+            FRONTMATTER + "\nSee `src/lib/foo.ts`.\n",
+            "utf8",
+          )
+          const result = runValidator(skillDir, docPath)
+          expect(result.stdout).not.toContain("FLAG path `src/lib/foo.ts`")
+          expect(result.code).toBe(0)
+        })
+
+        test("passes a commit of the superproject cited as a commit (#1725)", () => {
+          const { superproject, codeSha } = makeSubmoduleStore()
+          const sha = mixedShaPrefix(codeSha)
+          const docPath = path.join(superproject, "docs/solutions/x.md")
+          writeFileSync(
+            docPath,
+            FRONTMATTER + `\nFixed in commit ${sha}.\n`,
+            "utf8",
+          )
+          const result = runValidator(skillDir, docPath)
+          expect(result.stdout).not.toContain(`FLAG sha ${sha}`)
+          expect(result.code).toBe(0)
+        })
       })
     })
   }
