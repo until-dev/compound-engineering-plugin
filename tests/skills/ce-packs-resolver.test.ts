@@ -32,6 +32,8 @@ const COPIES = [
   "skills/ce-dogfood/scripts/packs-resolve.py",
   "skills/ce-work/scripts/packs-resolve.py",
   "skills/ce-debug/scripts/packs-resolve.py",
+  "skills/ce-ideate/scripts/packs-resolve.py",
+  "skills/ce-optimize/scripts/packs-resolve.py",
 ]
 const RESOLVER = path.join(process.cwd(), COPIES[0])
 
@@ -994,5 +996,153 @@ describe("compound.yaml uses:", () => {
       ])
       expect(resolve(dir, undefined, {}, ["--declared-only"]).declared).toBe(true)
     }
+  })
+})
+
+// FEAT-1 (PLAN-2 U1): a top-level `learnings:` list names extra learnings
+// stores. They resolve with the pack source rules and the shared cache, and
+// come back as `learning_stores` beside `roots`.
+function writeLearning(dir: string, name: string, title: string): void {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, name), `---\ntitle: "${title}"\ntags: [subagents]\nproblem_type: design_pattern\n---\n\n${title}\n`)
+}
+
+function makeLearningsRepo(subfolder = "docs/solutions"): string {
+  const dir = tempDir("learnrepo")
+  git(dir, "init", "-q")
+  writeLearning(path.join(dir, subfolder, "skill-design"), "stop-signals.md", "Subagents need stop signals")
+  git(dir, "add", "-A")
+  commit(dir, "learnings")
+  git(dir, "tag", "v1")
+  return dir
+}
+
+describe("learnings: stores", () => {
+  test("an absolute store resolves to one store labelled with its source as written", () => {
+    const store = path.join(tempDir("vault-a"), "docs", "solutions")
+    writeLearning(path.join(store, "skill-design"), "stop-signals.md", "Subagents need stop signals")
+    writeLearning(store, "other.md", "Another learning")
+    const out = resolve(makeProject(`learnings:\n  - source: ${store}\n`))
+    expect(out.roots).toEqual([])
+    expect(out.errors).toEqual([])
+    expect(out.warnings).toEqual([])
+    expect(out.learning_stores).toEqual([{ id: store, dir: realpathSync(store), source: store }])
+  })
+
+  test("a git store at a tag with path: resolves into the shared cache, labelled by id:", () => {
+    const repo = makeLearningsRepo()
+    const cache = tempDir("cache")
+    const out = resolve(
+      makeProject(`learnings:\n  - source: file://${repo}\n    ref: v1\n    path: docs/solutions\n    id: vault-a\n`),
+      cache,
+    )
+    expect(out.errors).toEqual([])
+    expect(out.learning_stores).toHaveLength(1)
+    const [store] = out.learning_stores
+    expect(store.id).toBe("vault-a")
+    expect(store.url).toBe(`file://${repo}`)
+    expect(store.ref).toBe("v1")
+    expect(store.dir.startsWith(realpathSync(cache))).toBe(true)
+    expect(existsSync(path.join(store.dir, "skill-design", "stop-signals.md"))).toBe(true)
+  })
+
+  test("a repo-relative store inside the repository resolves", () => {
+    const dir = makeProject("learnings:\n  - source: vendor/shared-solutions\n")
+    writeLearning(path.join(dir, "vendor", "shared-solutions"), "a.md", "A")
+    const out = resolve(dir)
+    expect(out.errors).toEqual([])
+    expect(out.learning_stores.map((s: { id: string }) => s.id)).toEqual(["vendor/shared-solutions"])
+  })
+
+  test("AE2: uses: alone gives exactly today's output, with no learning_stores key", () => {
+    const local = tempDir("local")
+    writeKnowledgeFile(path.join(local, "rules"), "r.md", "r")
+    const out = resolve(makeProject(`uses:\n  - source: ${local}/rules\n`))
+    expect(Object.keys(out).sort()).toEqual(["entries", "errors", "roots", "warnings"])
+    expect(out.roots.map((r: { id: string }) => r.id)).toEqual(["rules"])
+  })
+
+  test("uses: and learnings: together resolve independently", () => {
+    const local = tempDir("local")
+    writeKnowledgeFile(path.join(local, "rules"), "r.md", "r")
+    const store = tempDir("store")
+    writeLearning(store, "a.md", "A")
+    const out = resolve(makeProject(`uses:\n  - source: ${local}/rules\nlearnings:\n  - source: ${store}\n`))
+    expect(out.roots.map((r: { id: string }) => r.id)).toEqual(["rules"])
+    expect(out.entries).toBe(1)
+    expect(out.learning_stores.map((s: { id: string }) => s.id)).toEqual([store])
+  })
+
+  test("AE3: a missing absolute store is one warning naming it, and no store", () => {
+    const gone = path.join(tempDir("gone"), "nope")
+    const out = resolve(makeProject(`learnings:\n  - source: ${gone}\n`))
+    expect(out.errors).toEqual([])
+    expect(out.warnings).toHaveLength(1)
+    expect(out.warnings[0]).toContain(gone)
+    expect(out.learning_stores).toEqual([])
+  })
+
+  test("a missing repo-relative store is one error naming it", () => {
+    const out = resolve(makeProject("learnings:\n  - source: shared/solutions\n"))
+    expect(out.errors).toHaveLength(1)
+    expect(out.errors[0]).toContain("shared/solutions")
+    expect(out.learning_stores).toEqual([])
+  })
+
+  test("bad entries error one by one and the good one still resolves", () => {
+    const good = tempDir("good")
+    writeLearning(good, "a.md", "A")
+    const outside = tempDir("outside")
+    const leaky = tempDir("leaky")
+    writeLearning(leaky, "a.md", "A")
+    symlinkSync(outside, path.join(leaky, "escape"))
+    const repo = makeLearningsRepo()
+    const out = resolve(
+      makeProject(
+        [
+          "learnings:",
+          `  - source: ${good}`,
+          `    pack: rails`,
+          `  - source: file://${repo}`,
+          "  - source: ../outside-the-repo",
+          `  - source: ${leaky}`,
+          `  - source: ${good}`,
+          "",
+        ].join("\n"),
+      ),
+    )
+    expect(out.errors).toHaveLength(4)
+    expect(out.errors[0]).toContain("pack")
+    expect(out.errors[1]).toContain("requires `ref:`")
+    expect(out.errors[2]).toContain("outside the repository")
+    expect(out.errors[3]).toContain("escape")
+    expect(out.learning_stores.map((s: { id: string }) => s.id)).toEqual([good])
+  })
+
+  test("two entries resolving to one folder are searched once; a repeated label errors and keeps the first", () => {
+    const store = tempDir("store")
+    writeLearning(store, "a.md", "A")
+    const alias = path.join(tempDir("alias"), "link")
+    symlinkSync(store, alias)
+    const other = tempDir("other")
+    writeLearning(other, "b.md", "B")
+    const out = resolve(
+      makeProject(
+        `learnings:\n  - source: ${store}\n    id: shared\n  - source: ${alias}\n  - source: ${other}\n    id: shared\n`,
+      ),
+    )
+    expect(out.learning_stores.map((s: { id: string }) => s.id)).toEqual(["shared"])
+    expect(out.warnings.some((w: string) => w.includes(alias) && w.includes("same folder"))).toBe(true)
+    expect(out.errors.some((e: string) => e.includes("duplicate learnings store `shared`"))).toBe(true)
+  })
+
+  test("--declared-only reports learnings separately and leaves the packs answer alone", () => {
+    const store = tempDir("store")
+    const out = resolve(makeProject(`learnings:\n  - source: ${store}\n`), undefined, {}, ["--declared-only"])
+    expect(out.declared).toBe(false)
+    expect(out.learnings_declared).toBe(true)
+    expect(out.learning_entries).toBe(1)
+    const none = resolve(makeProject("docs_root: docs\n"), undefined, {}, ["--declared-only"])
+    expect(none).toEqual({ declared: false, entries: 0, errors: [] })
   })
 })

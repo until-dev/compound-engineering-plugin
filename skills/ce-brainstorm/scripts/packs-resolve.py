@@ -83,6 +83,27 @@ default 60).
 A published pack is a directory a consumer lists and reads itself, so nothing
 in it may link outside its source: a pack whose tree holds such a link is not
 published (a loud per-entry error), never trimmed a file at a time.
+
+Learnings stores. A top-level `learnings:` list in the same file names extra
+folders of learnings (retrospective solution docs, not pack rules) that
+learnings research searches beside the repository's own `<root>/solutions/`.
+Entries take `source`, `ref`, `path` and `id` with the same path and git rules
+and the same cache as `uses:`; `pack:` and `modules:` are errors there. The
+source names the learnings folder itself. When the file has a `learnings:`
+key, the output gains
+
+    "learning_stores": [{"id": "<id: or source as written>", "dir": "/abs",
+                         "source": "<as written>", "url": ..., "ref": ...}]
+
+(`url`/`ref` on git stores only). A missing `~` or absolute store is a warning,
+because a machine-local folder may be absent on a teammate's machine; a missing
+repo-relative store is an error. A store whose tree holds a link that leaves
+it is an error and is not searched. Two entries that resolve to one folder are
+searched once (a warning); a repeated label errors and keeps the first. Stores
+are read, never written. `--declared-only` adds `learnings_declared` and
+`learning_entries` when the file has a `learnings:` key, and never lets a
+`learnings:` entry change the packs `declared` answer. Without a `learnings:`
+key, every output is exactly as above.
 """
 
 from __future__ import annotations
@@ -106,6 +127,8 @@ GIT_TIMEOUT = float(os.environ.get("CE_PACKS_GIT_TIMEOUT") or 60)
 
 SHARED_FILE = "compound.yaml"
 USES_KEY = "uses"
+LEARNINGS_KEY = "learnings"
+NOT_FOR_LEARNINGS = ("pack", "modules")
 RETIRED_FILES = ("config.yaml", "config.local.yaml")
 RETIRED_KEY = "packs"
 SCALAR_KEYS = ("source", "ref", "path", "id")
@@ -690,10 +713,12 @@ def _entry_shape_ok(entry: dict, label: str, errors: list) -> bool:
     return True
 
 
-def resolve_entry(entry: dict, repo_root: str, roots: list, warnings: list, errors: list) -> None:
-    label = _entry_label(entry)
-    if not _entry_shape_ok(entry, label, errors):
-        return
+def _resolve_source(entry: dict, label: str, repo_root: str, warnings: list, errors: list,
+                    missing_local_warns: bool = False):
+    """Resolve one entry's `source` (+ `ref`/`path`) to `(source, source_root,
+    boundary, git_meta, sub_path)`, or None after recording why. Shared by pack
+    and learnings-store entries. `missing_local_warns` makes a missing `~` or
+    absolute folder a warning instead of an error."""
     source, ref, sub_path = entry["source"], entry.get("ref"), entry.get("path")
 
     tree = _TREE_URL_RE.match(source)
@@ -701,46 +726,47 @@ def resolve_entry(entry: dict, repo_root: str, roots: list, warnings: list, erro
         t_ref, t_path = tree.group("ref"), tree.group("path") or ""
         if isinstance(ref, str) and ref != t_ref:
             errors.append(f"{label}: tree URL pins ref `{t_ref}` but entry says `ref: {ref}` -- remove one")
-            return
+            return None
         if isinstance(sub_path, str) and sub_path.strip("/") != t_path.strip("/"):
             errors.append(f"{label}: tree URL path `{t_path}` conflicts with `path: {sub_path}` -- remove one")
-            return
+            return None
         source, ref, sub_path = tree.group("base"), t_ref, t_path or None
 
     if _is_git_url(source):
         if not isinstance(ref, str) or not ref:
             errors.append(f"{label}: git source `{source}` requires `ref:` (tag, sha, or branch)")
-            return
+            return None
         if ref.startswith("-") or source.startswith("-"):
             errors.append(f"{label}: git source/ref may not begin with `-`")
-            return
+            return None
         checkout = resolve_git_source(source, ref, warnings, label)
         if checkout is None:
             if tree:
                 warnings.append(
                     f"{label}: if the branch name contains `/`, tree-URL parsing splits it wrong -- use explicit `ref:` and `path:` fields"
                 )
-            return
+            return None
         git_meta = {"url": source, "ref": ref}
         source_root = os.path.join(checkout, sub_path) if sub_path else checkout
         real_root, real_checkout = os.path.realpath(source_root), os.path.realpath(checkout)
         if not _within(real_root, real_checkout):
             errors.append(f"{label}: path `{sub_path}` escapes the source checkout")
-            return
+            return None
         source_root, boundary = real_root, real_checkout
         if not os.path.isdir(source_root):
             errors.append(f"{label}: path `{sub_path}` does not exist in {source}@{ref}")
-            return
+            return None
     else:
         git_meta = None
         if ref is not None:
             errors.append(f"{label}: `ref:` is only valid on git sources; path sources are read live")
-            return
+            return None
         if sub_path is not None:
             errors.append(f"{label}: `path:` is only valid on git sources; point `source:` at the directory instead")
-            return
+            return None
         expanded = os.path.expanduser(source)
-        if os.path.isabs(expanded):
+        machine_local = os.path.isabs(expanded)
+        if machine_local:
             source_root = os.path.realpath(expanded)
             boundary = source_root
         else:
@@ -748,11 +774,26 @@ def resolve_entry(entry: dict, repo_root: str, roots: list, warnings: list, erro
             repo_real = os.path.realpath(repo_root)
             if not _within(source_root, repo_real) or _within(source_root, os.path.join(repo_real, ".git")):
                 errors.append(f"{label}: repo-relative source `{source}` resolves outside the repository")
-                return
+                return None
             boundary = repo_real
         if not os.path.isdir(source_root):
-            errors.append(f"{label}: source directory `{source}` does not exist")
-            return
+            message = f"{label}: source directory `{source}` does not exist"
+            if missing_local_warns and machine_local:
+                warnings.append(f"{message} on this machine; skipped")
+            else:
+                errors.append(message)
+            return None
+    return source, source_root, boundary, git_meta, sub_path
+
+
+def resolve_entry(entry: dict, repo_root: str, roots: list, warnings: list, errors: list) -> None:
+    label = _entry_label(entry)
+    if not _entry_shape_ok(entry, label, errors):
+        return
+    resolved = _resolve_source(entry, label, repo_root, warnings, errors)
+    if resolved is None:
+        return
+    source, source_root, boundary, git_meta, sub_path = resolved
 
     if git_meta:
         # Display name for a single-pack git source: the path: subfolder's
@@ -828,17 +869,88 @@ def resolve_entry(entry: dict, repo_root: str, roots: list, warnings: list, erro
         roots.append(root)
 
 
+def _store_entry_ok(entry: dict, label: str, errors: list) -> bool:
+    """Shape checks for one `learnings:` entry: the shared ones, plus no
+    pack-only keys."""
+    for key in NOT_FOR_LEARNINGS:
+        if key in entry:
+            errors.append(f"{label}: `{key}:` is not valid on a `{LEARNINGS_KEY}:` entry -- a store is one folder")
+            return False
+    return _entry_shape_ok(entry, label, errors)
+
+
+def resolve_store(entry: dict, repo_root: str, stores: list, warnings: list, errors: list) -> None:
+    """Resolve one `learnings:` entry into `stores`. The store is searched as
+    it stands, so a link anywhere in it that leaves its boundary refuses it."""
+    label = _entry_label(entry)
+    if not _store_entry_ok(entry, label, errors):
+        return
+    resolved = _resolve_source(entry, label, repo_root, warnings, errors, missing_local_warns=True)
+    if resolved is None:
+        return
+    source, source_root, boundary, git_meta, _ = resolved
+    leaks = _escaping_links(source_root, boundary)
+    if leaks:
+        names = ", ".join(f"`{os.path.relpath(p, source_root)}`" for p in leaks)
+        errors.append(f"{label}: learnings store `{entry['source']}` not searched -- {names} link(s) outside it")
+        return
+    store = {"id": str(entry.get("id") or entry["source"]), "dir": source_root, "source": entry["source"],
+             "_label": label}
+    if git_meta:
+        store.update(git_meta)
+    stores.append(store)
+
+
+def _dedupe_stores(stores: list, warnings: list, errors: list) -> list:
+    by_dir, by_id, final = {}, {}, []
+    for store in stores:
+        same = by_dir.get(store["dir"])
+        if same is not None:
+            warnings.append(
+                f"{store['_label']}: learnings store `{store['source']}` is the same folder as"
+                f" `{same['source']}` ({same['_label']}); searched once"
+            )
+            continue
+        prev = by_id.get(store["id"])
+        if prev is not None:
+            errors.append(
+                f"duplicate learnings store `{store['id']}`: {store['_label']} ignored, {prev['_label']} kept"
+                " -- rename one with `id:`"
+            )
+            continue
+        by_dir[store["dir"]] = store
+        by_id[store["id"]] = store
+        final.append(store)
+    return final
+
+
 def _emit(declared_only: bool, entries: list, roots: list, warnings: list, errors: list,
-          declared: bool | None = None) -> int:
+          declared: bool | None = None, learnings: dict | None = None) -> int:
+    """`learnings` is None when compound.yaml has no `learnings:` key, which
+    keeps the output exactly as it was before stores existed."""
     if declared_only:
-        print(json.dumps({"declared": declared, "entries": len(entries), "errors": errors}))
+        out = {"declared": declared, "entries": len(entries), "errors": errors}
+        if learnings is not None:
+            out["learnings_declared"] = learnings["declared"]
+            out["learning_entries"] = learnings["entries"]
+        print(json.dumps(out))
     else:
         out = {"roots": [{k: v for k, v in r.items() if not k.startswith("_")} for r in roots]}
         if any("rules" in r or "withheld" in r for r in roots):
             out["citation_rule"] = CITATION_RULE
+        if learnings is not None:
+            out["learning_stores"] = [{k: v for k, v in s.items() if not k.startswith("_")}
+                                      for s in learnings["stores"]]
         out.update({"warnings": warnings, "errors": errors, "entries": len(entries)})
         print(json.dumps(out))
     return 0
+
+
+def _has_top_level_key(path: str, key: str) -> bool:
+    if not os.path.isfile(path):
+        return False
+    with open(path, encoding="utf-8-sig", errors="replace") as fh:
+        return any(_strip_comment(line).rstrip().startswith(f"{key}:") for line in fh)
 
 
 def _repo_root() -> str | None:
@@ -873,10 +985,17 @@ def _main(argv: list) -> int:
     if repo_root is None:
         warnings.append(f"not inside a git repository; no {SHARED_FILE} to read")
         return _emit(args.declared_only, entries, roots, warnings, errors)
+    shared = os.path.join(repo_root, SHARED_FILE)
     entries.extend(
-        e for e in parse_entries_block(os.path.join(repo_root, SHARED_FILE), errors, USES_KEY)
+        e for e in parse_entries_block(shared, errors, USES_KEY)
         if not _is_stack_entry(e)
     )
+    learnings = None
+    store_errors: list = []
+    if _has_top_level_key(shared, LEARNINGS_KEY):
+        store_entries = parse_entries_block(shared, store_errors, LEARNINGS_KEY)
+        learnings = {"entries": len(store_entries), "declared": bool(store_entries or store_errors),
+                     "stores": [], "_parsed": store_entries}
     cfg_dir = os.path.join(repo_root, ".compound-engineering")
     for name in RETIRED_FILES:
         old_errors: list = []
@@ -889,7 +1008,12 @@ def _main(argv: list) -> int:
     if args.declared_only:
         for entry in entries:
             _entry_shape_ok(entry, _entry_label(entry), errors)
-        return _emit(True, entries, roots, warnings, errors, declared=bool(entries or errors))
+        declared = bool(entries or errors)
+        if learnings is not None:
+            for entry in learnings["_parsed"]:
+                _store_entry_ok(entry, _entry_label(entry), store_errors)
+        return _emit(True, entries, roots, warnings, errors + store_errors, declared=declared,
+                     learnings=learnings)
 
     for entry in entries:
         try:
@@ -909,7 +1033,16 @@ def _main(argv: list) -> int:
             continue
         by_id[root["id"]] = root
         final.append(root)
-    return _emit(False, entries, final, warnings, errors)
+    if learnings is not None:
+        errors.extend(store_errors)
+        stores: list = []
+        for entry in learnings["_parsed"]:
+            try:
+                resolve_store(entry, repo_root, stores, warnings, errors)
+            except Exception as exc:  # one entry's surprise is that entry's error, not everyone's
+                errors.append(f"{_entry_label(entry)}: unexpected error resolving learnings store: {exc}")
+        learnings["stores"] = _dedupe_stores(stores, warnings, errors)
+    return _emit(False, entries, final, warnings, errors, learnings=learnings)
 
 
 def main() -> int:
