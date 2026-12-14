@@ -1713,6 +1713,17 @@ describe("ce-setup check-health learnings stores", () => {
     }
   })
 
+  test("a pack error whose path mentions learnings stays a pack error", async () => {
+    const root = await storeRepo(() => "uses:\n  - source: team-learnings/missing\n")
+    try {
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.stdout).toContain("Pack config error:")
+      expect(result.stdout).not.toContain("Learnings store error:")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test("a missing repo-relative store is a learnings store error and a project issue", async () => {
     const root = await storeRepo(() => "learnings:\n  - source: shared/missing\n")
     try {

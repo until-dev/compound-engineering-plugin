@@ -1000,6 +1000,10 @@ def _main(argv: list) -> int:
     store_errors: list = []
     if _has_top_level_key(shared, LEARNINGS_KEY):
         store_entries = parse_entries_block(shared, store_errors, LEARNINGS_KEY)
+        # Parse errors name only the file and line; mark them like every other
+        # store message so a reader (and the health check) can tell them apart.
+        store_errors[:] = [re.sub(r"^(compound\.yaml:\d+)", r"\1 (learnings store)", e, count=1)
+                           for e in store_errors]
         learnings = {"entries": len(store_entries), "declared": bool(store_entries or store_errors),
                      "stores": [], "_parsed": store_entries}
     cfg_dir = os.path.join(repo_root, ".compound-engineering")

@@ -951,7 +951,7 @@ for r in [dict(x, _kind="pack") for x in roots] + [dict(x, _kind="learnings stor
 for w in warns:
     print("WARN\t" + w)
 for e in errors:
-    print(("STORE_ERROR\t" if "(learnings store)" in e or re.search(r"\blearnings\b", e) else "ERROR\t") + e)
+    print(("STORE_ERROR\t" if "(learnings store)" in e else "ERROR\t") + e)
 ')"
       while IFS=$'\t' read -r kind msg; do
         [ -z "$kind" ] && continue
