@@ -68,6 +68,9 @@ A documented solution to a past problem — a bug fix, a convention, or a workfl
 
 A refresh that cannot decide what to do with a Learning, and cannot settle it with the user, marks it stale rather than acting on a guess. A stale-marked Learning keeps reaching the work that searches for it, labeled stale with the reason, and is not offered as current guidance until a later refresh settles it and removes the mark.
 
+### Learnings store
+A folder of Learnings that another project wrote, which a repo declares under `learnings:` in its root `compound.yaml` so its learnings research searches it beside its own. Read-only: CE never writes to it. What a store's Learning cites belongs to the project that wrote it. Unlike a Compound Pack, a store holds retrospective Learnings, searched like the repo's own, not prescriptive rules.
+
 ### Pattern doc
 Guidance generalized from several Learnings into a broader rule. Higher-leverage than any single incident-level Learning, and higher-risk when stale, because future work treats it as broadly applicable.
 

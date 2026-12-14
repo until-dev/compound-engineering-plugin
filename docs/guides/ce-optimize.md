@@ -176,7 +176,7 @@ Skip it when:
 This skill is its own loop. It still hands off:
 
 - A brainstorm or plan that is really "make X better" is the usual reason to come here
-- It reads prior optimization learnings before inventing a strategy
+- It reads prior optimization learnings, from `docs/solutions/` and any declared [learnings stores](./configuration.md#learnings-stores), before inventing a strategy
 - After the loop: `/ce-code-review` on baseline-to-final, `/ce-compound` for the winning strategy, or a PR from `optimize/<spec-name>`
 - You can resume later from the branch and the local experiment log
 

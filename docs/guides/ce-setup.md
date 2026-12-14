@@ -14,7 +14,7 @@ See [Compound Engineering configuration](./configuration.md) for every option an
 
 | Question | Answer |
 |----------|--------|
-| What does it do? | Runs a health check, reports optional tools, refreshes the example config, applies only the repo-local fixes you approve, and scaffolds a Compound Pack on request |
+| What does it do? | Runs a health check (including each Compound Pack and [learnings store](./configuration.md#learnings-stores) declared in `compound.yaml`), reports optional tools, refreshes the example config, applies only the repo-local fixes you approve, and scaffolds a Compound Pack on request |
 | When to use it | First install, after an upgrade, when a skill says a tool is missing, or when onboarding a repo |
 | What it produces | A setup report, plus any config or gitignore edits you accepted |
 | What it does not do | Bulk-install optional CE dependencies, update the plugin itself, or create `config.local.yaml` |
