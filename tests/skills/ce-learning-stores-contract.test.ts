@@ -113,13 +113,54 @@ describe("every caller resolves stores and counts them (U3)", () => {
   })
 
   test("ce-code-review's learnings gate counts declared stores as a corpus that still needs the cheap match", () => {
-    const rule = /`learnings-researcher` — [^\n]*declared learnings store[^\n]*declared_learning_stores/
-    expect(read("skills/ce-code-review/references/select-and-route.md")).toMatch(rule)
-    expect(read("skills/ce-code-review/references/persona-catalog.md")).toMatch(/declared learnings store[^\n]*declared_learning_stores/)
-    expect(read("skills/ce-code-review/references/select-and-route.md")).toContain("the existence of a corpus alone is not enough")
+    const route = read("skills/ce-code-review/references/select-and-route.md")
+    expect(route).toContain(
+      "a learnings corpus — `<root>/solutions/`, or, in local scope, a declared learnings store (Stage 1b `declared_learning_stores`) — exists and a cheap path/title search finds a plausible match",
+    )
+    expect(route).toContain(
+      "Declared learnings stores do: resolve them with this skill's resolver (`references/dispatch-reviewers.md`) and run the same cheap search over each store in its `learning_stores`.",
+    )
+    expect(read("skills/ce-code-review/references/persona-catalog.md")).toContain(
+      "or, in local scope, a declared learnings store (Stage 1b `declared_learning_stores`), has a plausible path/title match",
+    )
   })
 
   test("ce-code-review's scope reference describes the declared_learning_stores fact as local-scope only", () => {
-    expect(read("skills/ce-code-review/references/scope.md")).toMatch(/`declared_learning_stores`[^\n]*local/)
+    expect(read("skills/ce-code-review/references/scope.md")).toContain(
+      "`declared_learning_stores` reports, the same way and also in local scope only, whether that file declares learnings stores under `learnings:`; a store is a learnings corpus, so it still needs the cheap match the learnings selection rule states, and in remote scope it is `null`.",
+    )
+  })
+})
+
+// The finish leaves and the plan read only their own references, so each
+// place that owns a learnings citation states the store form (FEAT-1.4 review).
+describe("every owner of a learnings citation states the store form", () => {
+  const STORE_CITATION = "(store: <label>, <path within the store>)"
+  const owners = [
+    "skills/ce-code-review/references/finish-report.md",
+    "skills/ce-code-review/references/modes-and-output.md",
+    "skills/ce-code-review/references/review-output-template.md",
+    "skills/ce-plan/references/plan-sections.md",
+  ]
+  for (const file of owners) {
+    test(`${file} names the store citation`, () => {
+      expect(read(file)).toContain(STORE_CITATION)
+    })
+  }
+
+  test("the Stage 6 note says a store path is never a link into this repository", () => {
+    expect(section(read(owners[0]), "7. **Learnings & Past Solutions.**", "8. ")).toContain(
+      "A store's path is relative to that store, never a link into this repository",
+    )
+  })
+
+  test("the JSON contract gives store warnings and errors a Coverage slot", () => {
+    expect(read(owners[1])).toMatch(/`coverage\.learning_stores` carries `stores`[^\n]*`warnings` and `errors`/)
+  })
+
+  test("Stage 5 keeps a store's learning a note, never a finding on its own", () => {
+    expect(read("skills/ce-code-review/references/finish-merge.md")).toContain(
+      "a store's learning is never a finding on its own",
+    )
   })
 })

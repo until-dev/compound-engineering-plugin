@@ -287,7 +287,10 @@ them apply.
   is stable for path- and git-sourced packs alike. Cite the pack text; do not
   restate it. That marker is reserved for pack files; `<root>/solutions/`
   learnings keep the ordinary path citation, so a reader can tell a
-  prescriptive pack rule from a retrospective learning.
+  prescriptive pack rule from a retrospective learning. A learning from a
+  declared learnings store is cited `(store: <label>, <path within the store>)`:
+  its path is relative to that store, not to this repository, and the files
+  and commits it mentions belong to the project that wrote it.
 
 ## Prototype sources
 

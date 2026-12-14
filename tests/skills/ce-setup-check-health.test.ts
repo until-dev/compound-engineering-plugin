@@ -1687,6 +1687,32 @@ describe("ce-setup check-health learnings stores", () => {
     }
   })
 
+  test("a repository without learnings: gets today's section, with no store lines", async () => {
+    const root = await storeRepo(() => "uses: []\n")
+    try {
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toContain("\n Compound Packs\n")
+      expect(result.stdout).toContain("No packs configured")
+      expect(result.stdout).not.toContain("learnings store")
+      expect(result.stdout).not.toContain("Learnings store error:")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a malformed learnings: block is a learnings store error, not a pack error", async () => {
+    const root = await storeRepo(() => "learnings: shared/solutions\n")
+    try {
+      const result = await runCheckHealth(root, process.env.PATH ?? "/usr/bin:/bin")
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toContain("Learnings store error:")
+      expect(result.stdout).not.toContain("Pack config error:")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test("a missing repo-relative store is a learnings store error and a project issue", async () => {
     const root = await storeRepo(() => "learnings:\n  - source: shared/missing\n")
     try {

@@ -81,12 +81,12 @@ learnings:
   - source: ~/src/vault-a/docs/solutions          # machine-local folder, read live
   - source: vendor/shared-solutions               # repo-relative folder, such as a submodule
   - source: https://github.com/org/solutions-docs # git URL, cached at ref
-    ref: main
+    ref: v3
     path: solutions
     id: team-solutions                            # the label findings carry
 ```
 
-Entries take `source`, `ref`, `path`, and `id`, with the same meaning and the same cache as `uses:` entries above; `pack:` is an error here. `source` names the folder that holds the learnings, not the repository around it.
+Entries take `source`, `ref`, `path`, and `id`, with the same meaning and the same cache as `uses:` entries above; `pack:` is an error here. `source` names the folder that holds the learnings, not the repository around it. A git store is read at its cached `ref`, and a branch freezes at its first resolution on each machine (the health check notes drift), so point a store that changes daily at a local checkout with a path source instead.
 
 - **Labels.** A finding from a store names it: its `id`, or else its `source` as written. Findings are cited `(store: <label>, <path within the store>)`. A repeated label is an error, and the first entry wins.
 - **Another project's citations.** A path or commit that a store's learning cites belongs to the project that wrote it. Research never checks it against this repository or reports it missing here.

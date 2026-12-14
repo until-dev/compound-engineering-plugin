@@ -889,7 +889,7 @@ if [ "$in_repo" = "yes" ]; then
     warn "Retired config key '${retired_key}' in ${retired_file} — ${retired_reason}"
     project_issues=$((project_issues + 1))
   done
-  section "Compound Packs and learnings stores"
+  section "Compound Packs"
   packs_resolver="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/packs-resolve.py"
   if [ -z "$cfg_python" ]; then
     skip "No Python interpreter found; pack health not checked"
@@ -951,7 +951,7 @@ for r in [dict(x, _kind="pack") for x in roots] + [dict(x, _kind="learnings stor
 for w in warns:
     print("WARN\t" + w)
 for e in errors:
-    print(("STORE_ERROR\t" if "(learnings store)" in e or "learnings:" in e else "ERROR\t") + e)
+    print(("STORE_ERROR\t" if "(learnings store)" in e or re.search(r"\blearnings\b", e) else "ERROR\t") + e)
 ')"
       while IFS=$'\t' read -r kind msg; do
         [ -z "$kind" ] && continue
